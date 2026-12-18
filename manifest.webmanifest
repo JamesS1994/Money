@@ -1,6 +1,6 @@
 {
-  "name": "Money",
-  "short_name": "Money",
+  "name": "Personal Finances",
+  "short_name": "Personal Finances",
   "description": "Personal finance: salary, savings, outgoings, credit cards and spending insights",
   "start_url": "./",
   "scope": "./",
