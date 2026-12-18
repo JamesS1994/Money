@@ -1,4 +1,4 @@
-# Personal Finances
+# Quids In
 
 Personal finance app (PWA). Data is stored only on the device; nothing personal is kept in this repo.
 
