@@ -135,7 +135,9 @@ function migrate(){S.settings=S.settings||{};S.settings.budgets=S.settings.budge
   S.recurring.forEach(r=>{if(!r.plan){r.plan=[];if(r.spread&&r.every>1){const each=r2(r.amount/r.every);for(let n=r.every-1;n>=1;n--)r.plan.push({before:n,amount:each})}}delete r.spread});
   // v5: pot balance = latest 'set balance' + ticked savings + interest/one-off entries after it
   S.pots.forEach(p=>{if(!p.entries){p.entries=[];if(+p.balance)p.entries.push({id:uid(),type:'set',amount:+p.balance,date:today(),ts:Date.now(),note:'Starting balance'})}delete p.balance});
-  S.version=5}
+  // v6: annual costs fund (save monthly for non-monthly costs, pay them from the pot)
+  S.fund=S.fund||{on:false,pot:'Annual costs',start:''};
+  S.version=6}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Could not save – storage full?')}}
 function uid(){return Math.random().toString(36).slice(2,10)}
 
@@ -174,21 +176,36 @@ function occurs(r,k){if(!r.start||(r.end&&k>r.end))return false;const d=mdiff(r.
 const asideOf=r=>r2(sum(r.plan||[],p=>p.amount));
 const dueShare=r=>r2(Math.max(0,+r.amount-asideOf(r)));
 function nextDue(r,from){if(!r.start)return'';if(!+r.every)return r.start>=from?r.start:'';let k=r.start;while(k<from)k=mshift(k,+r.every);return r.end&&k>r.end?'':k}
+const fundActive=k=>!!(S.fund?.on&&S.fund.start&&k>=S.fund.start);
+const inFund=r=>!!(r.fromFund&&+r.every>1);
+const fundCandidates=()=>{const now=mkey(new Date());return S.recurring.filter(r=>+r.every>1&&(!r.end||r.end>=now))};
+const fundCosts=()=>fundCandidates().filter(inFund);
+const fundYearly=list=>r2(sum(list||fundCosts(),r=>r.amount*12/r.every));
+const fundMonthly=list=>Math.ceil(fundYearly(list)/12-0.004);
+const fundPot=()=>S.pots.find(p=>p.name===S.fund?.pot);
 function recurLines(k){const m=M(k);const L=[];S.recurring.forEach(r=>{
-    if(occurs(r,k)){const o=m?.overrides?.[r.id]||{};const a=r2((r.plan||[]).reduce((t,p,i)=>{const ov=M(mshift(k,-p.before))?.overrides?.[r.id+'~'+k+'~'+i];return t+(ov?.skip?0:+(ov?.amount??p.amount)||0)},0));const ds=r2(Math.max(0,+r.amount-a));L.push({key:r.id,r,kind:'due',label:r.name,amount:o.amount??ds,base:ds,skip:!!o.skip,changed:o.amount!=null,done:!!m?.recDone?.[r.id],aside:a})}
-    (r.plan||[]).forEach((p,i)=>{const due=mshift(k,+p.before);if(+p.amount&&occurs(r,due)){const key=r.id+'~'+due+'~'+i;const o=m?.overrides?.[key]||{};L.push({key,r,kind:'aside',due,label:'Set aside: '+r.name,amount:o.amount??+p.amount,base:+p.amount,skip:!!o.skip,changed:o.amount!=null,done:!!m?.recDone?.[key]})}})});
+    if(occurs(r,k)){const o=m?.overrides?.[r.id]||{};const a=r2((r.plan||[]).reduce((t,p,i)=>{const ov=M(mshift(k,-p.before))?.overrides?.[r.id+'~'+k+'~'+i];return t+(ov?.skip?0:+(ov?.amount??p.amount)||0)},0));const ds=r2(Math.max(0,+r.amount-a));const fd=inFund(r)&&fundActive(k);const full=fd?+r.amount:ds;L.push({key:r.id,r,kind:'due',label:r.name,amount:o.amount??full,base:full,skip:!!o.skip,changed:o.amount!=null,done:!!m?.recDone?.[r.id],aside:fd?0:a,fund:fd})}
+    (r.plan||[]).forEach((p,i)=>{const due=mshift(k,+p.before);if(+p.amount&&occurs(r,due)&&!(inFund(r)&&fundActive(due))){const key=r.id+'~'+due+'~'+i;const o=m?.overrides?.[key]||{};L.push({key,r,kind:'aside',due,label:'Set aside: '+r.name,amount:o.amount??+p.amount,base:+p.amount,skip:!!o.skip,changed:o.amount!=null,done:!!m?.recDone?.[key]})}})});
   return L}
 function baseFor(k){return M(k)||M(prevMonthKey(k))||M(Object.keys(S.months).sort()[0])}
 function calcFor(k){const m=M(k),b=baseFor(k);if(!b)return null;
-  const savings=r2(sum(b.savings,s=>s.amount)-(b.offset?.amount||0));const items=r2(sum(m?.items||[],i=>i.amount));
-  const rec=recurLines(k).filter(x=>!x.skip);const recT=r2(sum(rec,x=>x.amount));const cards=cardLines(k);const cardT=r2(sum(cards,c=>c.amount));
-  const salary=+b.salary||0,out=r2(savings+items+recT+cardT);return{salary,savings,items:r2(items+recT),oneoff:items,recT,rec,cards,cardT,out,left:r2(salary-out),projected:!m}}
+  const fundC=fundActive(k)?r2(m?.fundAmt??fundMonthly()):0;
+  const savings=r2(sum(b.savings,s=>s.amount)-(b.offset?.amount||0)+fundC);const items=r2(sum(m?.items||[],i=>i.amount));
+  const all=recurLines(k);const rec=all.filter(x=>!x.skip&&!x.fund);const fundLines=all.filter(x=>x.fund);const recT=r2(sum(rec,x=>x.amount));const cards=cardLines(k);const cardT=r2(sum(cards,c=>c.amount));
+  const salary=+b.salary||0,out=r2(savings+items+recT+cardT);return{salary,savings,items:r2(items+recT),oneoff:items,recT,rec,fundC,fundLines,cards,cardT,out,left:r2(salary-out),projected:!m}}
 function monthCalc(k){return M(k)?calcFor(k):null}
 function paidOf(t){return r2(sum(t.payments.filter(p=>p.done),p=>p.amount))}
 function plannedOf(t){return r2(sum(t.payments.filter(p=>!p.done),p=>p.amount))}
 function outstanding(t){return r2(t.amount-paidOf(t))}
 const ETYPES=[['interest','Interest'],['in','Payment in'],['out','Money taken out'],['set','Set current balance']];
-function potHistory(p){const ev=(p.entries||[]).map(e=>({...e,src:'entry'}));Object.entries(S.months).forEach(([k,m])=>m.savings.forEach(s=>{if(s.pot===p.name&&s.done)ev.push({id:s.id,k,type:'transfer',amount:+s.amount,date:s.doneDate||k+'-01',ts:s.doneTs||0,note:'For '+mlabel(k),src:'month'})}));return ev.sort((a,b)=>b.ts-a.ts)}
+function potHistory(p){const ev=(p.entries||[]).map(e=>({...e,src:'entry'}));Object.entries(S.months).forEach(([k,m])=>m.savings.forEach(s=>{if(s.pot===p.name&&s.done)ev.push({id:s.id,k,type:'transfer',amount:+s.amount,date:s.doneDate||k+'-01',ts:s.doneTs||0,note:'For '+mlabel(k),src:'month'})}));
+  if(S.fund&&p.name===S.fund.pot)Object.entries(S.months).forEach(([k,m])=>{const fd=m.fundDone;if(fd)ev.push({id:'fund'+k,k,type:'transfer',amount:+fd.amount,date:fd.date||k+'-01',ts:fd.ts||0,note:'Monthly saving for annual costs, '+mlabel(k),src:'month'});
+    recurLines(k).filter(x=>x.fund&&!x.skip&&m.recDone?.[x.key]).forEach(x=>{const ts=+m.recDone[x.key]||0;ev.push({id:'paid'+k+x.key,k,type:'out',amount:x.amount,date:ts?iso(new Date(ts).getFullYear(),new Date(ts).getMonth(),new Date(ts).getDate()):k+'-01',ts,note:x.r.name+' paid',src:'month'})})});
+  return ev.sort((a,b)=>b.ts-a.ts)}
+function fundProjection(n=12){const pot=fundPot();let bal=pot?potBalance(pot):0;const from=mkey(new Date());const rows=[];let min=null;
+  for(let i=0;i<n;i++){const k=mshift(from,i);const m=M(k);let inn=0,out=0;if(fundActive(k)){inn=m?.fundDone?0:r2(m?.fundAmt??fundMonthly());out=r2(sum(recurLines(k).filter(x=>x.fund&&!x.skip&&!x.done),x=>x.amount))}
+    bal=r2(bal+inn-out);rows.push({k,inn,out,bal});if(min===null||bal<min.bal)min={k,bal}}
+  return{rows,min,start:pot?potBalance(pot):0}}
 function potBalance(p){const ev=potHistory(p);const set=ev.find(e=>e.type==='set');let b=set?+set.amount:0;const since=set?set.ts:-Infinity;ev.forEach(e=>{if(e.type!=='set'&&e.ts>since)b+=e.type==='out'?-Math.abs(+e.amount):+e.amount});return r2(b)}
 function potPlanned(p,k){return r2(sum((M(k)?.savings||[]).filter(s=>s.pot===p.name&&!s.done),s=>s.amount))}
 function clearBy(t){const d=t.payments.filter(p=>!p.done).map(p=>p.date).sort().pop();return d||t.payoff}
@@ -269,12 +286,13 @@ VIEWS.month=()=>{const k=U.month,m=M(k);setTitle('Month');let h=monthBar();
    <div class="bar" style="margin-top:12px">${[[c.savings,'var(--brand)'],[c.items,'var(--accent)'],[c.cardT,'var(--bad)']].map(([v,col])=>`<i style="width:${c.salary?Math.max(0,v)/c.salary*100:0}%;background:${col}"></i>`).join('')}</div>
    <div class="small muted" style="margin-top:6px;display:flex;gap:12px;flex-wrap:wrap"><span><i class="dot" style="display:inline-block;background:var(--brand)"></i> Savings</span><span><i class="dot" style="display:inline-block;background:var(--accent)"></i> Outgoings</span><span><i class="dot" style="display:inline-block;background:var(--bad)"></i> Cards</span></div>
    <div class="kv tot"><span>Left over</span><span class="num ${c.left<0?'bad':'good'}">${fmt(c.left)}</span></div></div>`;
-  h+=`<div class="card"><h2>Savings<span class="sp"></span><span class="num" style="color:var(--ink)">${fmt(c.savings)}</span></h2><div class="list">${m.savings.map(s=>{const p=S.pots.find(p=>p.name===s.pot);return`<div class="li" data-act="editsav" data-id="${s.id}"><span class="check ${s.done?'on':''}" data-act="savtick" data-id="${s.id}">${s.done?'✓':''}</span><div class="t"><div>${esc(s.pot)}</div><div class="sub">${p?.account?esc(p.account)+' · ':''}${s.done?'Paid in '+dshort(s.doneDate):'Not paid in yet'}</div></div><span class="num">${fmt(s.amount)}</span></div>`}).join('')}
+  h+=`<div class="card"><h2>Savings<span class="sp"></span><span class="num" style="color:var(--ink)">${fmt(c.savings)}</span></h2><div class="list">${c.fundC?`<div class="li" data-act="fundline"><span class="check ${m.fundDone?'on':''}" data-act="fundtick">${m.fundDone?'✓':''}</span><div class="t"><div>${esc(S.fund.pot)}</div><div class="sub">Covers your yearly costs · ${m.fundDone?'Paid in '+dshort(m.fundDone.date):'Not paid in yet'}</div></div><span class="num">${fmt(c.fundC)}</span></div>`:''}${m.savings.map(s=>{const p=S.pots.find(p=>p.name===s.pot);return`<div class="li" data-act="editsav" data-id="${s.id}"><span class="check ${s.done?'on':''}" data-act="savtick" data-id="${s.id}">${s.done?'✓':''}</span><div class="t"><div>${esc(s.pot)}</div><div class="sub">${p?.account?esc(p.account)+' · ':''}${s.done?'Paid in '+dshort(s.doneDate):'Not paid in yet'}</div></div><span class="num">${fmt(s.amount)}</span></div>`}).join('')}
    ${m.offset?.amount?`<div class="li" data-act="offset"><i class="dot" style="background:var(--good)"></i><div class="t"><div>${esc(m.offset.label)}</div><div class="sub">Taken off your savings transfer</div></div><span class="num good">−${fmt(m.offset.amount)}</span></div>`:''}</div>
    <div class="row" style="margin-top:8px"><button class="ghost" data-act="addsav">+ Add saving</button><button class="ghost" data-act="offset">${m.offset?.amount?'Edit':'Add'} contribution</button></div></div>`;
   const recRows=c.rec.map(x=>`<div class="li" data-act="recline" data-id="${x.key}" style="${x.skip?'opacity:.5':''}"><span class="check ${x.done?'on':''}" data-act="rectick" data-id="${x.key}">${x.done?'✓':''}</span><div class="t"><div style="${x.skip?'text-decoration:line-through':''}">${esc(x.label)}</div><div class="sub">${x.kind==='aside'?`For ${mlabel(x.due)} · ${fmt0(x.r.amount)} total`:`↻ ${freqName(x.r.every)}${x.aside?' · '+fmt0(x.aside)+' set aside earlier, '+fmt0(x.r.amount)+' total':''}`}${x.skip?' · skipped this month':x.changed?' · changed this month':''}</div></div><span class="num">${fmt(x.amount)}</span></div>`).join('');
+  const fundRows=c.fundLines.map(x=>`<div class="li" data-act="recline" data-id="${x.key}" style="${x.skip?'opacity:.5':''}"><span class="check ${x.done?'on':''}" data-act="rectick" data-id="${x.key}">${x.done?'✓':''}</span><div class="t"><div style="${x.skip?'text-decoration:line-through':''}">${esc(x.label)}</div><div class="sub">Paid from ${esc(S.fund.pot)} pot · not in this month's total${x.skip?' · skipped':''}</div></div><span class="num muted">${fmt(x.amount)}</span></div>`).join('');
   const oneRows=m.items.map(i=>`<div class="li" data-act="edititem" data-id="${i.id}"><span class="check ${i.done?'on':''}" data-act="tick" data-id="${i.id}">${i.done?'✓':''}</span><div class="t"><div>${esc(i.name)}</div><div class="sub">${esc(i.category||'Other')} · this month only</div></div><span class="num">${fmt(i.amount)}</span></div>`).join('');
-  h+=`<div class="card"><h2>Outgoings<span class="sp"></span><span class="num" style="color:var(--ink)">${fmt(c.items+c.cardT)}</span></h2><div class="list">${recRows}${oneRows}
+  h+=`<div class="card"><h2>Outgoings<span class="sp"></span><span class="num" style="color:var(--ink)">${fmt(c.items+c.cardT)}</span></h2><div class="list">${recRows}${oneRows}${fundRows}
    ${c.cards.map(x=>`<div class="li" onclick="location.hash='#cards'"><span class="check" style="border-style:dashed"></span><div class="t"><div>${esc(x.name)}</div><div class="sub">Your planned card repayment · from Cards</div></div><span class="num">${fmt(x.amount)}</span></div>`).join('')}</div>
    ${!recRows&&!oneRows&&!c.cards.length?'<div class="empty">No outgoings yet</div>':''}<div class="row" style="margin-top:8px"><button class="ghost" data-act="additem">+ Add outgoing</button><a class="ghost small" href="#recurring" style="text-align:right;color:var(--brand2);text-decoration:none">Recurring costs ›</a></div></div>`;
   h+=`<div class="card"><button class="danger full" data-act="delmonth">Clear ${mlabel(k)}</button></div>`;
@@ -293,9 +311,23 @@ function recLineSheet(key){const k=U.month,m=M(k);const x=recurLines(k).find(l=>
    <button class="ghost full" id="fedit" style="margin-top:10px">Edit the recurring cost and set-aside plan ›</button>`,el=>{
     el.querySelector('#fcancel').onclick=closeSheet;el.querySelector('#fedit').onclick=()=>recForm(r);
     el.querySelector('#fsave').onclick=()=>{const a=r2(parseFloat(el.querySelector('#f_amt').value)||0),sk=el.querySelector('#f_skip').checked;const no={};if(sk)no.skip=true;if(a!==x.base)no.amount=a;if(Object.keys(no).length)m.overrides[key]=no;else delete m.overrides[key];save();closeSheet();render()}})}
+function fundSheet(){const f=S.fund,cand=fundCandidates();const sel=new Set((f.on?cand.filter(inFund):cand).map(r=>r.id));const nowK=mkey(new Date());
+  const html=()=>{const inc=cand.filter(r=>sel.has(r.id));return`<h3>${f.on?'Annual costs pot':'Save monthly for yearly costs'}</h3>
+   <p class="small muted" style="margin-top:-6px">Each month the app adds a saving into this pot. When one of these costs is due it's paid from the pot, not from that month's money.</p>
+   ${field({key:'pot',label:'Pot name',value:f.pot||'Annual costs'})}${field({key:'start',label:'Start saving from',type:'month',value:f.start||nowK})}
+   <div class="small muted" style="margin:0 0 6px">Costs to cover</div><div class="list" id="fl" style="margin:0 -18px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)">${cand.map(r=>`<div class="li" data-fi="${r.id}"><span class="check ${sel.has(r.id)?'on':''}" data-fi="${r.id}">${sel.has(r.id)?'✓':''}</span><div class="t"><div>${esc(r.name)}</div><div class="sub">${freqName(r.every)} · ${fmt0(r.amount*12/r.every)} a year</div></div><span class="num">${fmt(r.amount)}</span></div>`).join('')}</div>
+   <div class="kv tot"><span>Total a year</span><span class="num">${fmt(fundYearly(inc))}</span></div><div class="kv" style="font-weight:700"><span>Save each month</span><span class="num">${fmt(fundMonthly(inc))}</span></div>
+   <div class="row" style="margin-top:10px">${f.on?'<button class="danger" id="foff" style="flex:0">Turn off</button>':''}<button id="fcancel">Cancel</button><button class="pri" id="fsave">${f.on?'Save':'Turn on'}</button></div>`};
+  const bind=el=>{el.querySelector('#fl').addEventListener('click',e=>{const r=e.target.closest('[data-fi]');if(!r)return;const id=r.dataset.fi;sel.has(id)?sel.delete(id):sel.add(id);const pot=el.querySelector('#f_pot').value,st=el.querySelector('#f_start').value;el.innerHTML='<div class="grab"></div>'+html();el.querySelector('#f_pot').value=pot;el.querySelector('#f_start').value=st;bind(el)});
+    el.querySelector('#fcancel').onclick=closeSheet;
+    el.querySelector('#fsave').onclick=()=>{const pot=el.querySelector('#f_pot').value.trim()||'Annual costs',st=el.querySelector('#f_start').value||nowK;
+      if(f.pot&&f.pot!==pot){const old=S.pots.find(p=>p.name===f.pot);if(old&&!S.pots.find(p=>p.name===pot))old.name=pot}
+      Object.assign(f,{on:true,pot,start:st});S.recurring.forEach(r=>{if(+r.every>1)r.fromFund=sel.has(r.id)});if(!fundPot())S.pots.push({id:uid(),name:pot,account:'',entries:[]});save();closeSheet();render();toast(`Saving ${fmt(fundMonthly())} a month from ${mlabel(st)}`)};
+    el.querySelector('#foff')&&(el.querySelector('#foff').onclick=()=>{f.on=false;save();closeSheet();render();toast('Annual costs saving turned off')})};
+  openSheet(html(),bind)}
 function recForm(r){const isNew=!r;r=r||{name:'',amount:'',category:'Gifts & occasions',every:12,start:U.month,end:'',plan:[],notes:''};let plan=(r.plan||[]).map(p=>({...p}));
   const inp='font:inherit;font-size:16px;padding:9px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);min-width:0';
-  form({title:isNew?'Add recurring cost':'Edit recurring cost',fields:[{key:'name',label:'What is it?',value:r.name,req:1,ph:'e.g. Mum\'s birthday, MOT'},{key:'amount',label:'Amount each time (£)',type:'number',value:r.amount},{key:'every',label:'How often?',type:'select',options:FREQ,value:r.every},{key:'start',label:'When is it next due?',type:'month',value:r.start},{key:'end',label:'Last month (optional)',type:'month',value:r.end},{key:'category',label:'Category',type:'select',options:CATS,value:r.category},{key:'notes',label:'Notes',type:'textarea',value:r.notes}],
+  form({title:isNew?'Add recurring cost':'Edit recurring cost',fields:[{key:'name',label:'What is it?',value:r.name,req:1,ph:'e.g. Mum\'s birthday, MOT'},{key:'amount',label:'Amount each time (£)',type:'number',value:r.amount},{key:'every',label:'How often?',type:'select',options:FREQ,value:r.every},{key:'start',label:'When is it next due?',type:'month',value:r.start},{key:'end',label:'Last month (optional)',type:'month',value:r.end},{key:'category',label:'Category',type:'select',options:CATS,value:r.category},...(S.fund?.on?[{key:'fromFund',label:'Pay from '+S.fund.pot+' pot (not for monthly costs)',type:'check',value:isNew?true:!!r.fromFund}]:[]),{key:'notes',label:'Notes',type:'textarea',value:r.notes}],
    extra:`<div style="font-size:13px;color:var(--muted);margin:2px 0 6px">Set money aside in earlier months (optional)</div><div id="plan"></div><div id="plansum" class="small muted" style="margin-bottom:6px"></div><div class="row" style="margin-bottom:12px;flex-wrap:wrap"><button class="ghost" id="addaside">+ Set aside in a month</button><button class="ghost" id="even">Split evenly…</button></div>`,
    onSave:o=>{if(!o.start){toast('Pick the month it is due');return false}o.every=+o.every;o.plan=plan.filter(p=>+p.amount>0&&+p.before>=1).map(p=>({before:+p.before,amount:r2(+p.amount)})).sort((a,b)=>b.before-a.before);
      if(sum(o.plan,p=>p.amount)>o.amount+0.004){toast('You\'re setting aside more than the cost');return false}if(isNew)S.recurring.push({id:uid(),...o});else Object.assign(r,o)},
@@ -560,7 +592,17 @@ VIEWS.recurring=()=>{setTitle('Recurring costs',`<button class="iconbtn" data-ac
   const yearly=r=>+r.every?r.amount*12/r.every:0;const monthlyEq=sum(live,yearly)/12;
   let h=`<div class="card hero"><div class="lbl">Recurring costs, averaged per month</div><div class="big">${fmt(monthlyEq)}</div><div class="row3"><div><span class="lbl">Per year</span><b>${fmt0(monthlyEq*12)}</b></div><div><span class="lbl">Costs</span><b>${live.length}</b></div><div><span class="lbl">${MN[new Date().getMonth()]} (incl. set aside)</span><b>${fmt0(sum(recurLines(now).filter(x=>!x.skip),x=>x.amount))}</b></div></div></div>
    <div class="seg">${[['due','Next due'],['freq','By frequency']].map(([v,l])=>`<button class="${(U.recSort||'due')===v?'sel':''}" data-act="recsort" data-id="${v}">${l}</button>`).join('')}</div>`;
-  const row=r=>{const nd=nextDue(r,now);const a=asideOf(r);return`<div class="li" data-act="editrec" data-id="${r.id}"><i class="dot" style="background:${COLORS[r.category]||'#999'}"></i><div class="t"><div>${esc(r.name)}</div><div class="sub">↻ ${freqName(r.every)}${nd?' · next '+mlabel(nd):' · finished'}${a?' · '+fmt0(a)+' set aside over '+r.plan.length+' month'+(r.plan.length>1?'s':''):''}</div></div><span class="num">${fmt(r.amount)}</span></div>`};
+  const cand=fundCandidates();
+  if(cand.length){const inc=S.fund.on?fundCosts():cand;const yr=fundYearly(inc),mo=fundMonthly(inc);
+    if(!S.fund.on)h+=`<div class="card"><h2>Save monthly for yearly costs</h2><p style="margin:0 0 6px">Your non-monthly costs add up to <b>${fmt(yr)} a year</b>. Saving <b>${fmt0(mo)} a month</b> into a pot covers them, and they're paid from the pot when they're due, so they don't land on one month.</p><button class="pri full" data-act="fundsetup">Set this up</button></div>`;
+    else{const pj=fundProjection(12);const pot=fundPot();const short=pj.min&&pj.min.bal<0;
+      h+=`<div class="card"><h2>${esc(S.fund.pot)} pot<span class="sp"></span><button class="ghost" data-act="fundsetup" style="text-transform:none;letter-spacing:0">Settings</button></h2>
+       <div class="grid2" style="margin-bottom:8px"><div><div class="small muted">Yearly costs</div><div style="font-size:20px;font-weight:700" class="num">${fmt(yr)}</div></div><div><div class="small muted">Saving each month</div><div style="font-size:20px;font-weight:700" class="num">${fmt(mo)}</div></div></div>
+       <div class="kv"><span>In the pot now</span><span class="num">${fmt(pot?potBalance(pot):0)}</span></div>
+       <div class="small muted" style="margin-top:6px">Pot balance at the end of each month</div>${barsChart(pj.rows.map(r=>r.bal),pj.rows.map(r=>MN[+r.k.slice(5)-1][0]),110)}
+       <p class="small" style="margin:6px 0 0">${short?`<b class="bad">Runs short by ${fmt(-pj.min.bal)} in ${mlabel(pj.min.k)}</b> because big costs come before the pot has built up. Top it up by ${fmt0(Math.ceil(-pj.min.bal))} (Savings pots → ${esc(S.fund.pot)} → Payment in), or set the saving a little higher for the first year.`:`<span class="good">Covered all year.</span> Lowest point is ${fmt(pj.min?.bal||0)} in ${mlabel(pj.min?.k)}.`}</p>
+       <p class="small muted" style="margin:6px 0 0">${inc.length} cost${inc.length>1?'s':''} included: ${esc(inc.map(r=>r.name).join(', '))}. Change which ones by editing a cost.</p></div>`}}
+  const row=r=>{const nd=nextDue(r,now);const a=asideOf(r);return`<div class="li" data-act="editrec" data-id="${r.id}"><i class="dot" style="background:${COLORS[r.category]||'#999'}"></i><div class="t"><div>${esc(r.name)}</div><div class="sub">↻ ${freqName(r.every)}${nd?' · next '+mlabel(nd):' · finished'}${S.fund?.on&&inFund(r)?' · from '+esc(S.fund.pot)+' pot':''}${a&&!(S.fund?.on&&inFund(r))?' · '+fmt0(a)+' set aside over '+r.plan.length+' month'+(r.plan.length>1?'s':''):''}</div></div><span class="num">${fmt(r.amount)}</span></div>`};
   if(!S.recurring.length)h+=`<div class="card empty">Add costs that come round regularly, like birthdays, the MOT, car tax or subscriptions. They'll appear in the right months automatically.<br><br><button class="pri" data-act="addrec">Add a recurring cost</button></div>`;
   else if((U.recSort||'due')==='due'){const s=[...live].sort((a,b)=>(nextDue(a,now)||'9').localeCompare(nextDue(b,now)||'9')||b.amount-a.amount);const g={};s.forEach(r=>{const k=nextDue(r,now)||'Finished';(g[k]=g[k]||[]).push(r)});
     h+=Object.entries(g).map(([k,rs])=>`<div class="card"><h2>${k==='Finished'?k:mlabel(k)}<span class="sp"></span><span class="num" style="color:var(--ink)">${fmt(sum(rs,r=>r.amount))}</span></h2><div class="list">${rs.map(row).join('')}</div></div>`).join('')}
@@ -607,7 +649,10 @@ document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if
   case'edititem':itemForm(m,findIn(m.items,id));break;case'additem':itemForm(m);break;
   case'editsav':savForm(m,findIn(m.savings,id));break;case'addsav':savForm(m);break;
   case'offset':form({title:'Contribution towards savings',fields:[{key:'label',label:'Label',value:m.offset?.label||'Contribution'},{key:'amount',label:'Amount taken off your transfer (£)',type:'number',value:m.offset?.amount||''}],onSave:o=>{m.offset=o}});break;
-  case'rectick':{e.stopPropagation();m.recDone[id]=!m.recDone[id];save();render();break}
+  case'rectick':{e.stopPropagation();if(m.recDone[id])delete m.recDone[id];else m.recDone[id]=Date.now();save();render();break}
+  case'fundtick':{e.stopPropagation();if(m.fundDone)delete m.fundDone;else{m.fundDone={ts:Date.now(),date:today(),amount:calcFor(U.month).fundC};if(!fundPot())S.pots.push({id:uid(),name:S.fund.pot,account:'',entries:[]})}save();render();toast(m.fundDone?`${fmt(m.fundDone.amount)} added to ${S.fund.pot}`:'Taken back off '+S.fund.pot);break}
+  case'fundline':form({title:'Annual costs saving · '+mlabel(U.month),fields:[{key:'amt',label:'Amount for '+mlabel(U.month)+' only (£)',type:'number',value:calcFor(U.month).fundC}],extra:`<p class="small muted">The usual amount is ${fmt(fundMonthly())} a month. Change it under Recurring costs.</p>`,onSave:o=>{if(r2(o.amt)===fundMonthly())delete m.fundAmt;else m.fundAmt=r2(o.amt)}});break;
+  case'fundsetup':fundSheet();break;
   case'recline':recLineSheet(findIn(S.recurring,id));break;
   case'jumpsav':document.getElementById('savsec')?.scrollIntoView({behavior:'smooth',block:'start'});break;
   case'gocards':location.hash='#cards';break;
@@ -652,7 +697,7 @@ document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if
   }});
 
 /* ---------- boot ---------- */
-const APPVER='1.6.1';
+const APPVER='1.7.0';
 load();U.month=pickMonth();render();notifyDue();notifyForecast();document.addEventListener('visibilitychange',()=>{if(!document.hidden){notifyDue();notifyForecast();if(route()[0]!=='spend')render()}});
 if('serviceWorker'in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').then(reg=>{
   reg.addEventListener('updatefound',()=>{const w=reg.installing;w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller){const d=document.createElement('div');d.className='toast';d.innerHTML='New version ready · <b style="text-decoration:underline">Refresh</b>';d.onclick=()=>w.postMessage('skip');document.body.appendChild(d)}})});
