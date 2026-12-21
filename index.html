@@ -11,7 +11,8 @@
 <title>Quids In</title>
 <meta name="claude:search" content="A personal finance app called Quids In for tracking monthly salary, savings pots, outgoings and credit card spending by person. Import bank statements as CSV to see spending by category with tips on where to cut back. Dark green, mobile-first app with a bottom tab bar, like a budgeting app.">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icons/icon-192.png">
+<link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <style>
 :root{
@@ -707,7 +708,7 @@ document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if
   }});
 
 /* ---------- boot ---------- */
-const APPVER='1.7.1';
+const APPVER='1.7.2';
 load();U.month=pickMonth();render();notifyDue();notifyForecast();document.addEventListener('visibilitychange',()=>{if(!document.hidden){notifyDue();notifyForecast();if(route()[0]!=='spend')render()}});
 if('serviceWorker'in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').then(reg=>{
   reg.addEventListener('updatefound',()=>{const w=reg.installing;w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller){const d=document.createElement('div');d.className='toast';d.innerHTML='New version ready · <b style="text-decoration:underline">Refresh</b>';d.onclick=()=>w.postMessage('skip');document.body.appendChild(d)}})});
