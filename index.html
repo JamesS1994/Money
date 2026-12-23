@@ -11,9 +11,9 @@
 <title>Quids In</title>
 <meta name="claude:search" content="A personal finance app called Quids In for tracking monthly salary, savings pots, outgoings and credit card spending by person. Import bank statements as CSV to see spending by category with tips on where to cut back. Dark green, mobile-first app with a bottom tab bar, like a budgeting app.">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
-<link rel="icon" href="icons/icon-192.png" type="image/png">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/coin-favicon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/coin-icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/coin-apple-touch-icon.png">
 <style>
 :root{
   --bg:#f4f2ed; --card:#fff; --ink:#18201f; --muted:#69736f; --line:#e4e0d7;
@@ -419,13 +419,13 @@ function remindable(){const td=today();return upcoming().filter(x=>x.p.date<=td)
 function notifyDue(){if(!('Notification'in window)||Notification.permission!=='granted')return;let seen={};try{seen=JSON.parse(localStorage.getItem('money-notified')||'{}')}catch(e){}const td=today();
   const due=remindable().filter(x=>seen[x.key+x.p.date]!==td);if(!due.length)return;const tot=sum(due,x=>x.p.amount);
   const body=due.length===1?`${due[0].t.desc}: ${fmt(due[0].p.amount)} on ${due[0].c.name}`:`${due.length} card repayments, ${fmt(tot)} in total`;
-  const show=r=>r?r.showNotification('Card repayment due',{body,icon:'icons/icon-192.png',badge:'icons/icon-192.png',tag:'repay-'+td}):new Notification('Card repayment due',{body});
+  const show=r=>r?r.showNotification('Card repayment due',{body,icon:'icons/coin-icon-192.png',badge:'icons/coin-icon-192.png',tag:'repay-'+td}):new Notification('Card repayment due',{body});
   (navigator.serviceWorker?.ready||Promise.resolve(null)).then(show).catch(()=>{try{new Notification('Card repayment due',{body})}catch(e){}});
   due.forEach(x=>seen[x.key+x.p.date]=td);try{localStorage.setItem('money-notified',JSON.stringify(seen))}catch(e){}}
 function notifyForecast(){if(!('Notification'in window)||Notification.permission!=='granted')return;let seen={};try{seen=JSON.parse(localStorage.getItem('money-fc')||'{}')}catch(e){}const now=Date.now();
   const w=forecastWarnings(3).filter(x=>!seen[x.k]||now-seen[x.k]>7*864e5);if(!w.length)return;
   const body=w.map(x=>`${mlabel(x.k)}: ${x.c.left<0?'overspend of '+fmt(-x.c.left):'only '+fmt(x.c.left)+' left'}`).join('\n');
-  (navigator.serviceWorker?.ready||Promise.resolve(null)).then(r=>r?r.showNotification('Forecast: money is tight',{body,icon:'icons/icon-192.png',tag:'forecast'}):new Notification('Forecast: money is tight',{body})).catch(()=>{});
+  (navigator.serviceWorker?.ready||Promise.resolve(null)).then(r=>r?r.showNotification('Forecast: money is tight',{body,icon:'icons/coin-icon-192.png',tag:'forecast'}):new Notification('Forecast: money is tight',{body})).catch(()=>{});
   w.forEach(x=>seen[x.k]=now);try{localStorage.setItem('money-fc',JSON.stringify(seen))}catch(e){}}
 function icsFile(){const[hh,mm]=S.settings.remindAt.split(':');const pad=s=>String(s).padStart(2,'0');const stamp=new Date().toISOString().replace(/[-:]/g,'').slice(0,15)+'Z';const escI=s=>String(s).replace(/[\\;,]/g,m=>'\\'+m).replace(/\n/g,' ');
   const ev=upcoming().filter(x=>x.p.date>=today()).map(x=>{const d=x.p.date.replace(/-/g,'');return['BEGIN:VEVENT','UID:'+x.t.id+'-'+x.i+'-'+d+'@money-app','DTSTAMP:'+stamp,`DTSTART:${d}T${pad(hh)}${pad(mm)}00`,`DTEND:${d}T${pad(hh)}${pad((+mm+15)%60)}00`,'SUMMARY:'+escI(`Pay ${fmt(x.p.amount)} – ${x.c.name}`),'DESCRIPTION:'+escI(`${x.t.desc} (${x.t.owner})`),'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+escI('Card repayment due'),'TRIGGER:PT0S','END:VALARM','END:VEVENT'].join('\r\n')});
@@ -731,7 +731,7 @@ document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if
   }});
 
 /* ---------- boot ---------- */
-const APPVER='1.8.1';
+const APPVER='1.8.2';
 load();U.month=pickMonth();render();notifyDue();notifyForecast();document.addEventListener('visibilitychange',()=>{if(!document.hidden){notifyDue();notifyForecast();if(route()[0]!=='spend')render()}});
 if('serviceWorker'in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').then(reg=>{
   reg.addEventListener('updatefound',()=>{const w=reg.installing;w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller){const d=document.createElement('div');d.className='toast';d.innerHTML='New version ready · <b style="text-decoration:underline">Refresh</b>';d.onclick=()=>w.postMessage('skip');document.body.appendChild(d)}})});
