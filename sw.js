@@ -1,5 +1,5 @@
 // Bump VERSION whenever the app changes so phones pick up the update.
-const VERSION = 'money-1.8.2';
+const VERSION = 'money-1.8.3';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icons/coin-icon-192.png', 'icons/coin-icon-512.png', 'icons/coin-apple-touch-icon.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL))));
 self.addEventListener('activate', e => e.waitUntil(
